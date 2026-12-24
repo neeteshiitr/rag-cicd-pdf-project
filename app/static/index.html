@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>RAG CI/CD Assistant</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
+input{width:75%;padding:.6rem}button{padding:.6rem 1rem}
+#answer{margin-top:1rem;padding:1rem;background:#f4f4f6;border-radius:8px;min-height:2rem}
+li{margin:.3rem 0;font-size:.9rem;color:#444}
+</style></head><body>
+<h1>CI/CD Knowledge Assistant</h1>
+<input id="question" placeholder="Ask about Jenkins, Puppet, Prometheus, Selenium..." />
+<button id="ask">Ask</button>
+<div id="answer" data-testid="answer"></div>
+<h3>Sources</h3><ul id="sources"></ul>
+<script>
+async function ask(){
+  const q=document.getElementById('question').value.trim();
+  const a=document.getElementById('answer'),s=document.getElementById('sources');
+  if(q.length < 3){a.textContent='Please enter at least 3 characters.';return;}
+  a.textContent='Thinking...';s.innerHTML='';
+  try {
+    const r=await fetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+    if(!r.ok){a.textContent='Request failed ('+r.status+'). Please try again.';return;}
+    const d=await r.json();a.textContent=d.answer;
+    d.sources.forEach(x=>{const li=document.createElement('li');li.textContent=x.source+' ('+x.score+')';s.appendChild(li);});
+  } catch (err) { a.textContent='Unable to reach the server. Please try again.'; }
+}
+document.getElementById('ask').addEventListener('click',ask);
+document.getElementById('question').addEventListener('keydown',e=>{if(e.key==='Enter')ask();});
+</script></body></html>

@@ -1,0 +1,44 @@
+services:
+  rag-app:
+    image: ${IMAGE:?IMAGE must be set}:${TAG:?TAG must be set}
+    restart: unless-stopped
+    volumes:
+      - ./data/docs:/srv/data/docs:ro
+    environment:
+      APP_VERSION: ${TAG}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    ports:
+      - "${RAG_BIND_ADDRESS:-0.0.0.0}:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    networks: [rag]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_BIND_ADDRESS:-127.0.0.1}:9090:9090"
+    depends_on:
+      rag-app:
+        condition: service_healthy
+    networks: [rag]
+
+networks:
+  rag:
+    driver: bridge
+
+volumes:
+  prometheus_data:

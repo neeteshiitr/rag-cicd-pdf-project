@@ -1,0 +1,3 @@
+forge 'https://forge.puppet.com'
+mod 'puppetlabs-docker', '9.1.0'
+mod 'puppetlabs-stdlib', '9.6.0'

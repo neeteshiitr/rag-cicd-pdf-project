@@ -1,0 +1,32 @@
+services:
+  rag-app:
+    image: ${IMAGE:-rag-app}:${TAG:-latest}
+    build:
+      context: .
+      args:
+        APP_VERSION: ${TAG:-dev}
+    volumes:
+      - ./data/docs:/srv/data/docs:ro
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+    depends_on:
+      rag-app:
+        condition: service_healthy
+  selenium:
+    image: selenium/standalone-chrome:127.0
+    shm_size: 2g
+    ports: ["4444:4444"]

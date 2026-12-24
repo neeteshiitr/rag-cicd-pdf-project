@@ -1,0 +1,2 @@
+# Puppet
+Puppet is a configuration management tool that describes the desired state of servers using a declarative language. Manifests contain classes and resources such as packages, files and services. Modules package reusable manifests and templates. The Puppet agent applies the catalog and corrects configuration drift on a schedule. Puppet is idempotent, so applying the same manifest repeatedly produces the same result. Hiera stores environment specific data such as image tags and ports.

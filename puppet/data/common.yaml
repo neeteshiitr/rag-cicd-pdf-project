@@ -1,0 +1,4 @@
+rag_app::image: "ghcr.io/YOUR_ORG/rag-app"
+rag_app::tag: "latest"
+rag_app::port: 8000
+rag_app::prometheus_port: 9090

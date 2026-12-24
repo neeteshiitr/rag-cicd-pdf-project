@@ -1,0 +1,2 @@
+# Jenkins
+Jenkins is an open source automation server used to build, test and deploy software. Pipelines are defined in a Jenkinsfile using declarative or scripted syntax. A declarative pipeline is made of stages and steps that run on agents. Jenkins can be triggered by GitHub webhooks whenever code is pushed or a pull request is opened. Plugins extend Jenkins with features such as Docker, JUnit reporting and credentials management. Build artifacts and test reports can be archived after each run.

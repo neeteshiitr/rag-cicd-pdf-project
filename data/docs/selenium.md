@@ -1,0 +1,2 @@
+# Selenium
+Selenium automates web browsers for end to end testing. WebDriver sends commands to a browser such as Chrome in headless mode. Tests locate elements by id, CSS selector or XPath and simulate clicks and typing. Explicit waits pause until a condition is met, which avoids flaky tests. Selenium Grid or a standalone Chrome container lets tests run remotely inside a CI pipeline. Selenium tests verify the user interface after deployment to a staging environment.

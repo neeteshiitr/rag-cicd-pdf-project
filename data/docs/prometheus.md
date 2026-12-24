@@ -1,0 +1,2 @@
+# Prometheus
+Prometheus is a monitoring system that scrapes metrics over HTTP from targets listed in prometheus.yml. Metrics are stored as time series and queried with PromQL. Counters only increase, gauges go up and down, and histograms record distributions such as request latency. Alerting rules evaluate PromQL expressions and fire alerts when conditions hold for a configured duration. Applications expose metrics on a metrics endpoint using a client library.

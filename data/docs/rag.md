@@ -1,0 +1,2 @@
+# Retrieval Augmented Generation
+Retrieval augmented generation combines a search step with a language model. Documents are split into chunks and indexed. At query time the most similar chunks are retrieved and supplied as context so answers are grounded in the source documents. Retrieval quality is measured with metrics such as hit rate at k. When no chunk is similar enough the system should answer that it does not know instead of guessing.

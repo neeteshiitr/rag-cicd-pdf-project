@@ -1,0 +1,10 @@
+[
+ {"q": "How do I trigger a Jenkins build from GitHub?", "source": "jenkins.md"},
+ {"q": "What language does Puppet use to describe desired state?", "source": "puppet.md"},
+ {"q": "How are alerts defined in Prometheus?", "source": "prometheus.md"},
+ {"q": "How do I avoid flaky Selenium tests?", "source": "selenium.md"},
+ {"q": "What is hit rate at k for retrieval?", "source": "rag.md"},
+ {"q": "What is a Jenkinsfile?", "source": "jenkins.md"},
+ {"q": "What is Hiera used for?", "source": "puppet.md"},
+ {"q": "What are histograms used for in metrics?", "source": "prometheus.md"}
+]
