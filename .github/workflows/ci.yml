@@ -4,10 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   verify:
@@ -19,21 +19,26 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements-dev.txt
-      - run: flake8 app tests --max-line-length 110
-      - run: pytest tests/unit --junitxml=unit.xml --cov=app
-      - run: python tests/eval/run_eval.py
-      - name: Upload test reports
+      - name: Install development dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Flake8
+        run: flake8 app tests --max-line-length 110
+      - name: Unit tests
+        run: pytest tests/unit -v --junitxml=unit.xml --cov=app
+      - name: RAG evaluation
+        run: python tests/eval/run_eval.py
+      - name: Upload verification reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: verification-reports
           path: |
             unit.xml
             eval_report.json
+          if-no-files-found: ignore
 
   integration:
-    name: Docker, Selenium E2E, and Prometheus smoke
+    name: Docker Compose, Selenium, and Prometheus
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -42,23 +47,29 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements-dev.txt
-      - name: Start integration stack
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Start application, Prometheus, and Selenium
         run: docker compose up -d --build
       - name: Wait for application health
         run: |
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://localhost:8000/health; then exit 0; fi
-            sleep 2
+          for attempt in $(seq 1 40); do
+            if curl -fsS http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 3
           done
+          docker compose ps
           docker compose logs
           exit 1
-      - name: Selenium browser tests
+      - name: Run Selenium browser tests
         env:
-          BASE_URL: http://rag-app:8000
+          # The Python test process runs on the GitHub runner host.
+          # Selenium Chrome runs in Docker and reaches the app through its published host port.
+          BASE_URL: http://localhost:8000
           SELENIUM_URL: http://localhost:4444
-        run: pytest tests/selenium --junitxml=e2e.xml
-      - name: Prometheus smoke test
+        run: pytest tests/selenium -v --junitxml=e2e.xml
+      - name: Run Prometheus smoke test
         run: ./scripts/smoke_prometheus.sh
       - name: Upload E2E report
         if: always()
@@ -66,34 +77,39 @@ jobs:
         with:
           name: selenium-report
           path: e2e.xml
+          if-no-files-found: ignore
       - name: Stop integration stack
         if: always()
         run: docker compose down -v
 
-  build-and-deploy:
-    name: Build, publish, and deploy to macOS Docker VM
+  publish:
+    name: Build and publish multi-architecture image
     needs: [verify, integration]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - name: Set image metadata
         id: meta
+        shell: bash
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
-      - name: Log in to GitHub Container Registry
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push multi-architecture image
+      - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -104,25 +120,27 @@ jobs:
             ${{ steps.meta.outputs.image }}:latest
           build-args: |
             APP_VERSION=${{ steps.meta.outputs.tag }}
-      - name: Configure SSH
+
+  deploy:
+    name: Deploy on the private-network Mac runner
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, rag-deploy]
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy locally with Docker Compose
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-      - name: Deploy and verify on Mac Docker VM
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
-          IMAGE: ${{ steps.meta.outputs.image }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          TAG: ${{ needs.publish.outputs.tag }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          RAG_BIND_ADDRESS: ${{ vars.RAG_BIND_ADDRESS }}
+          PROMETHEUS_BIND_ADDRESS: ${{ vars.PROMETHEUS_BIND_ADDRESS }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
-        run: ./scripts/deploy_docker_vm.sh
+        run: ./scripts/deploy_local_mac.sh

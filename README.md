@@ -1,230 +1,196 @@
-# PDF-capable RAG CI/CD — macOS Docker VM
+# RAG CI/CD — Mac Docker Compose + GitHub Actions
 
-A step-by-step project for indexing PDF, Markdown, and plain-text documents, asking questions through a web UI/API, validating retrieval quality, and deploying the application to a macOS machine running Docker Desktop.
+This guide explains how to run the PDF-enabled RAG application on your Mac, push the project to GitHub, test the supporting components, and automate CI/CD.
 
-> **PDF support:** The application extracts selectable text from `.pdf` files with `pypdf`. Scanned/image-only PDFs do not contain selectable text and therefore require OCR before they can be indexed. OCR is not included in this project.
+> Run all commands from the project root: the `rag-cicd` directory containing `docker-compose.yml`.
 
-## 1. What this project does
+## 1. What runs in this project?
 
-1. Reads supported files from `data/docs/` (`.pdf`, `.md`, `.txt`).
-2. Extracts PDF page text and splits document text into overlapping word chunks.
-3. Builds an in-memory TF-IDF index.
-4. Retrieves the most similar chunks for a question.
-5. Generates an answer from retrieved context. If `ANTHROPIC_API_KEY` is configured, it attempts Claude generation; otherwise it uses a local extractive fallback.
-6. Returns source filenames and similarity scores. If the top score is below the confidence threshold, it declines to answer.
-7. Exposes health and Prometheus metrics endpoints.
-8. Runs lint, unit tests, retrieval evaluation, Docker/Selenium integration tests, and Prometheus smoke checks in CI.
-9. Publishes a multi-architecture image to GitHub Container Registry (GHCR) and deploys it to the macOS Docker VM after a successful push to `main`.
+| Component | Role | How it is used |
+|---|---|---|
+| FastAPI + RAG | Application/API | Serves the web UI, indexes documents and answers questions |
+| PDF / Markdown / TXT | Document sources | Files placed directly in `data/docs/` |
+| Docker Compose | Local runtime | Starts the app, Prometheus and Selenium |
+| Pytest | Unit tests | Tests RAG/document processing |
+| RAG evaluation | Retrieval quality check | Runs the golden-question evaluation |
+| Flake8 | Lint | Checks Python code style |
+| Selenium | Browser E2E | Tests the UI and question-answer flow |
+| Prometheus | Monitoring | Scrapes application metrics |
+| GitHub Actions | Main CI/CD | Runs checks, builds/publishes image and deploys on `main` |
+| Jenkins | Alternative CI | Optional equivalent pipeline; not required when using Actions |
+| Puppet | Configuration management | Optional; not part of the default Compose/Actions workflow |
 
-This is a lightweight demonstration: TF-IDF is a lexical retrieval baseline, not a neural embedding model, and the index is held in process memory. It does not require a vector database.
+The GitHub Actions workflow in `.github/workflows/ci.yml` is the canonical automated pipeline in this project.
 
-## 2. Architecture and repository layout
+## 2. Install tools on your Mac
 
-```text
-Developer push / pull request
-          |
-          v
-GitHub Actions
-  |-- flake8 + unit tests
-  |-- retrieval evaluation (hit@3)
-  |-- Docker Compose integration stack
-  |-- Selenium browser tests
-  |-- Prometheus smoke test
-          |
-          | successful push to main only
-          v
-Build linux/amd64 + linux/arm64 image
-          |
-          v
-Publish versioned image to GHCR
-          |
-          v
-SSH to macOS Docker VM
-  |-- copy production Compose/Prometheus config
-  |-- copy data/docs (PDF/MD/TXT)
-  |-- pull image and restart services
-  |-- poll /health; roll back on failure
-          |
-          v
-RAG UI/API :8000       Prometheus :9090 (localhost by default)
+Install and start Docker Desktop for Mac. Then open Terminal and check:
+
+```bash
+docker --version
+docker compose version
+git --version
 ```
 
-Important files:
-
-| Path | Purpose |
-|---|---|
-| `app/rag.py` | PDF/text extraction, chunking, TF-IDF retrieval, answer generation |
-| `app/main.py` | FastAPI endpoints: `/`, `/query`, `/health`, `/metrics`, `/reindex` |
-| `app/static/index.html` | Browser-based question and source UI |
-| `data/docs/` | Source documents to index |
-| `tests/unit/` | API and retrieval unit tests, including PDF ingestion |
-| `tests/eval/` | Golden question set and retrieval quality gate |
-| `tests/selenium/` | Browser end-to-end tests |
-| `docker-compose.yml` | Local app, Prometheus, and Selenium stack |
-| `deploy/docker-compose.prod.yml` | Production app and Prometheus services |
-| `.github/workflows/ci.yml` | Canonical CI/CD pipeline |
-| `scripts/deploy_docker_vm.sh` | SSH deployment and health-check/rollback script |
-| `Jenkinsfile` | Optional Jenkins equivalent; GitHub Actions is canonical |
-
-## 3. Requirements
-
-### Local development machine
-
-- Git
-- Python 3.12 (recommended; matches the Docker image and CI workflow)
-- Docker Desktop with Docker Compose v2, if running containers
-- Internet access to install Python dependencies and pull container images
-
-### Production macOS Docker VM
-
-- A supported macOS machine (Apple Silicon or Intel)
-- Docker Desktop installed, running, and configured to start when the deployment user signs in
-- SSH Remote Login enabled for the deployment user
-- Network reachability from the GitHub Actions runner to the Mac on SSH port 22
-- A GitHub repository with GitHub Actions and GHCR package permissions enabled
-
-Check local tools:
+For local Python tests, install Python 3.12 and check:
 
 ```bash
 python3 --version
-git --version
-docker version
-docker compose version
 ```
 
-## 4. Get the project and create a Python environment
+Docker Desktop must be running before using Compose.
 
-Open Terminal and change to the project root (the directory containing `requirements.txt`).
+## 3. Get the project ready
+
+Extract the project ZIP, then move into the repository folder:
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
-cd rag-cicd
+cd path/to/rag-cicd
+```
 
+Check that the key files exist:
+
+```bash
+ls
+```
+
+You should see `docker-compose.yml`, `Dockerfile`, `app/`, `data/`, `tests/`, `prometheus/` and `.github/`.
+
+## 4. Add your PDF documents
+
+Put files directly inside `data/docs/`:
+
+```text
+data/docs/
+├── handbook.pdf
+├── user-guide.pdf
+├── notes.md
+└── procedures.txt
+```
+
+Supported formats are PDF, Markdown (`.md`) and plain text (`.txt`). The loader searches the top level of `data/docs/`; it does not recursively scan subdirectories.
+
+PDFs must contain selectable text. Scanned/image-only PDFs require OCR before ingestion; OCR is not included in this project.
+
+## 5. Start the full local Docker Compose stack
+
+From the project root:
+
+```bash
+docker compose up -d --build
+```
+
+Check service status:
+
+```bash
+docker compose ps
+```
+
+Follow application logs:
+
+```bash
+docker compose logs -f rag-app
+```
+
+Check the application health endpoint:
+
+```bash
+curl http://localhost:8000/health
+```
+
+Open these local services:
+
+- RAG web application: http://localhost:8000
+- Prometheus: http://localhost:9090
+- Selenium browser service: http://localhost:4444
+
+The Compose file starts three services: `rag-app`, `prometheus` and `selenium`.
+
+## 6. Test the RAG application
+
+Open http://localhost:8000, ask a question that can be answered from one of your PDFs, and check that the response includes source information.
+
+You can also test the API from Terminal:
+
+```bash
+curl -X POST http://localhost:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question":"Summarize the main points in the handbook","k":3}'
+```
+
+Check the health endpoint and indexed chunk count:
+
+```bash
+curl -s http://localhost:8000/health
+```
+
+### Reindex after adding or replacing documents
+
+The application indexes documents at startup. To reindex without restarting, configure an admin token.
+
+Create a local `.env` file in the project root (do not commit it):
+
+```dotenv
+ADMIN_TOKEN=replace-with-a-long-random-secret
+```
+
+Recreate the application so it receives the environment variable:
+
+```bash
+docker compose up -d --force-recreate rag-app
+```
+
+Call the protected reindex endpoint:
+
+```bash
+curl -X POST http://localhost:8000/reindex \
+  -H "X-Admin-Token: replace-with-a-long-random-secret"
+```
+
+If you do not configure `ADMIN_TOKEN`, restart the app to reload documents:
+
+```bash
+docker compose restart rag-app
+```
+
+## 7. Test the other components
+
+Run these checks while the Docker Compose stack is running.
+
+### 7.1 Unit tests and code quality
+
+Create a Python virtual environment and install development dependencies:
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
-
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
 ```
 
-On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. The deployment target described here is macOS, but local development can run on other Python platforms.
-
-## 5. Add PDF and other documents
-
-Put documents directly inside `data/docs/`:
-
-```text
-data/docs/
-  rag.md
-  platform-guide.pdf
-  operations-manual.pdf
-  team-notes.txt
-```
-
-Supported extensions are `.pdf`, `.PDF`, `.md`, `.MD`, `.txt`, and `.TXT`. Files are read from this directory (not recursively from nested subdirectories).
-
-**PDF requirements and limitations**
-
-- Text-based PDFs with selectable text are supported.
-- Text is extracted page by page. The source shown in answers is the PDF filename.
-- Password-protected PDFs that cannot be opened with an empty password are skipped and logged.
-- Scanned PDFs and pages containing only images need OCR first. OCR software such as Tesseract can be used in a separate preprocessing step; OCR is not configured or run by this application.
-- Complex tables, columns, diagrams, handwriting, and unusual reading order may extract imperfectly. Check extracted text when retrieval quality is poor.
-- Do not add confidential or copyrighted documents to a public repository. For private documents, use a private repository or another controlled document delivery mechanism and protect access to the application.
-
-The application indexes documents on startup. In Docker Compose, `./data/docs` is mounted read-only into the container at `/srv/data/docs`, so adding a file does not require rebuilding the image. To make a newly added or changed file searchable without restarting, call the protected `/reindex` endpoint as described in section 10.
-
-## 6. Run checks locally
-
-With the virtual environment active:
+Run lint:
 
 ```bash
-# Style / lint
 flake8 app tests --max-line-length 110
+```
 
-# Unit and API tests
+Run unit tests:
+
+```bash
 pytest tests/unit -v
+```
 
-# Retrieval quality evaluation
+Run the RAG evaluation:
+
+```bash
 python tests/eval/run_eval.py
 ```
 
-The evaluation loads `tests/eval/golden.json`, retrieves the top three chunks for each sample question, and checks whether the expected source file appears in those results. The default minimum hit@3 rate is `0.85`.
+The evaluation writes `eval_report.json`.
 
-To override the threshold for a one-off run:
+### 7.2 Selenium browser tests
 
-```bash
-EVAL_MIN_HIT_RATE=0.80 python tests/eval/run_eval.py
-```
-
-A lower threshold should be used only deliberately; do not lower it just to hide a retrieval regression. When adding a new document, add representative questions and the expected filename to `tests/eval/golden.json`.
-
-## 7. Run the application without Docker
-
-```bash
-source .venv/bin/activate
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Open `http://127.0.0.1:8000` in a browser. Ask a question whose answer is present in one of the indexed documents.
-
-Useful endpoints:
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/` | GET | Web UI |
-| `/health` | GET | Health status, app version, indexed chunk count |
-| `/query` | POST | Retrieve context and answer a question |
-| `/metrics` | GET | Prometheus metrics |
-| `/reindex` | POST | Reload documents; requires admin token |
-
-Example query:
-
-```bash
-curl -X POST http://127.0.0.1:8000/query \
-  -H 'Content-Type: application/json' \
-  -d '{"question":"What does this PDF say about deployment?","k":3}'
-```
-
-The API response includes `answer`, `sources`, `top_score`, and `answered`. The source list contains filenames, scores, and short snippets. A low-confidence question returns an explicit "I don't know" response.
-
-## 8. Optional Claude answer generation
-
-Without an API key, the app uses a local extractive fallback and does not need an external LLM service.
-
-To enable Claude generation, set the key in your shell before starting the app:
-
-```bash
-export ANTHROPIC_API_KEY='YOUR_ANTHROPIC_API_KEY'
-# Optional model override:
-export LLM_MODEL='claude-sonnet-4-6'
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-Never commit API keys. The application falls back to extractive generation if the LLM call fails. The model is instructed to answer only from retrieved context, but LLM output should still be reviewed for correctness.
-
-## 9. Run the full local Docker stack
-
-From the repository root:
-
-```bash
-docker compose up -d --build
-docker compose ps
-```
-
-Services:
-
-- RAG UI/API: `http://localhost:8000`
-- Prometheus: `http://localhost:9090`
-- Selenium standalone Chrome: `http://localhost:4444` (used by automated browser tests)
-
-Wait for health:
-
-```bash
-curl -fsS http://localhost:8000/health
-```
-
-Run browser tests from the host Python environment:
+The Compose stack includes Selenium Chrome. Run:
 
 ```bash
 BASE_URL=http://localhost:8000 \
@@ -232,248 +198,234 @@ SELENIUM_URL=http://localhost:4444 \
 pytest tests/selenium -v
 ```
 
-Run the Prometheus smoke check:
+These tests check the page title, a question with expected source content, and an unknown question.
+
+### 7.3 Prometheus monitoring
+
+Open http://localhost:9090 and try these PromQL queries:
+
+```promql
+up
+```
+
+```promql
+rag_requests_total
+```
+
+```promql
+rag_latency_seconds_count
+```
+
+Run the included smoke test:
 
 ```bash
 ./scripts/smoke_prometheus.sh
 ```
 
-Follow logs:
+The Selenium tests send requests to the app, which also causes request metrics to be created.
+
+### 7.4 Inspect logs and service status
 
 ```bash
-docker compose logs -f rag-app
-docker compose logs -f prometheus
+docker compose ps
+docker compose logs --tail=100 rag-app
+docker compose logs --tail=100 prometheus
+docker compose logs --tail=100 selenium
 ```
 
-Stop the local stack:
+## 8. Push the project to a GitHub repository
+
+Create an empty repository on GitHub. Do not initialize it with a README if your local project already has one.
+
+In Terminal, from the project root:
+
+```bash
+git init
+git add .
+git status
+git commit -m "Initial RAG PDF CI/CD project"
+git branch -M main
+git remote add origin https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPOSITORY.git
+git push -u origin main
+```
+
+Replace the GitHub username and repository name with your own values.
+
+If Git says the remote already exists, update it:
+
+```bash
+git remote set-url origin https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPOSITORY.git
+```
+
+Do not commit `.env`, API keys, SSH private keys, passwords, or other secrets. The project `.gitignore` excludes `.env`.
+
+## 9. Configure GitHub Actions CI/CD for a private-network Mac
+
+The canonical workflow is `.github/workflows/ci.yml`.
+
+### Pipeline behavior
+
+- Pull requests: `verify` and `integration` run on GitHub-hosted Ubuntu.
+- Pushes to `main`: after both checks pass, `publish` builds and pushes a multi-architecture image to GHCR.
+- Successful publish: `deploy` runs on the Mac self-hosted runner and deploys locally with Docker Compose. No inbound SSH connection to your Mac is needed.
+
+The Mac runner is deliberately not used for pull-request code. Keep this repository private and restrict who can push to `main`.
+
+### A. Check your Mac runner labels
+
+Open **Repository → Settings → Actions → Runners**. The Mac runner should be online and have these labels:
+
+```text
+self-hosted
+macOS
+ARM64
+rag-deploy
+```
+
+GitHub normally supplies the first three labels for a Mac Apple Silicon runner. Add the custom `rag-deploy` label from the runner's details page if it is missing. The workflow requires all four labels.
+
+### B. Keep Docker Desktop available to the runner
+
+On the Mac, sign in as the same macOS user that owns the runner, start Docker Desktop, and run:
+
+```bash
+docker info
+docker compose version
+```
+
+Both commands must succeed. For the first deployment test, keep the runner process active in a Terminal window (`./run.sh`) and Docker Desktop running. After that works, you can configure the runner as a macOS service, then verify that the service can still access Docker Desktop.
+
+### C. Configure GitHub Actions settings
+
+In **Repository → Settings → Actions → General**:
+
+- Set workflow permissions to read repository contents by default.
+- The workflow grants `packages: write` only to the image-publishing job.
+- Ensure GitHub Actions is enabled for this repository.
+
+In **Settings → Environments**, create an environment named `production`. You may add required reviewers if you want a manual approval gate before deployment.
+
+In **Settings → Secrets and variables → Actions**, add these repository secrets:
+
+| Name | Required | Purpose |
+|---|---|---|
+| `ADMIN_TOKEN` | Recommended | Long random token protecting the `/reindex` endpoint |
+| `ANTHROPIC_API_KEY` | Optional | API key if the app is configured to use Anthropic |
+
+Optionally add an Actions variable named `DEPLOY_DIR`, for example:
+
+```text
+/Users/YOUR_MAC_USERNAME/rag-cicd
+```
+
+If omitted, the deployment script uses `$HOME/rag-cicd` for the runner account.
+
+Do **not** add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, or `DEPLOY_KNOWN_HOSTS`: this pipeline deploys directly on the Mac runner and does not use SSH.
+
+### D. Test the pipeline safely
+
+1. Push the updated workflow and deployment script to your setup branch.
+2. Open a pull request from that branch into `main`. Confirm `verify` and `integration` pass. The Mac runner should not receive a job for this pull request.
+3. Merge only after reviewing the changes. The push to `main` should run `verify`, `integration`, `publish`, and then `deploy`.
+4. In **Actions**, open the run and inspect each job's logs.
+5. On the Mac, verify:
+
+```bash
+docker compose -f "$HOME/rag-cicd/docker-compose.yml" ps
+curl -fsS http://localhost:8000/health
+```
+
+Prometheus is bound to `127.0.0.1:9090` by default:
+
+```text
+http://localhost:9090
+```
+
+The RAG app is bound to `0.0.0.0:8000` by default so other devices on your private network can reach it. For Mac-only access, add an Actions variable named `RAG_BIND_ADDRESS` with value `127.0.0.1`. You can also set `PROMETHEUS_BIND_ADDRESS` to control Prometheus exposure; its default is `127.0.0.1`.
+
+### E. Normal future updates
+
+For each approved change, push or merge to `main`. The workflow automatically tests, builds, publishes, and deploys. Use pull requests for review; do not use the Mac runner to execute unreviewed pull-request code.
+
+## 10. Use Jenkins or Puppet (optional)
+
+### Jenkins
+
+`Jenkinsfile` provides an alternative pipeline for teams that use Jenkins. It requires Jenkins with Docker, Python, Git and the required SSH/GHCR credentials configured. Update the placeholder image name in the Jenkinsfile and configure the credential IDs it references.
+
+Use either Jenkins or GitHub Actions as your primary pipeline unless you intentionally want both. GitHub Actions is the pipeline configured by default in this repository.
+
+### Puppet
+
+The `puppet/` directory contains Puppet configuration-management manifests and templates. Puppet is separate from the Docker Compose and GitHub Actions deployment path; it is not automatically executed by the default workflow. To use it, install Puppet and run it in an environment configured for the manifests and modules in that directory.
+
+## 11. Stop and restart the local stack
+
+Stop containers:
 
 ```bash
 docker compose down
 ```
 
-To remove containers and associated anonymous/named volumes as well:
-
-```bash
-docker compose down -v
-```
-
-The local Compose configuration bind-mounts `data/docs/`, so files added to that directory are available inside the running container. Reload the index using section 10.
-
-## 10. Reindex after adding or changing documents
-
-The `/reindex` endpoint is disabled unless `ADMIN_TOKEN` is configured. Start the app with a strong token:
-
-```bash
-export ADMIN_TOKEN='REPLACE_WITH_A_LONG_RANDOM_SECRET'
-```
-
-For Docker Compose, create a local `.env` file (it is git-ignored):
-
-```dotenv
-ADMIN_TOKEN=REPLACE_WITH_A_LONG_RANDOM_SECRET
-# Optional:
-ANTHROPIC_API_KEY=
-```
-
-Start/restart the stack so the environment variable is applied:
+Start them again:
 
 ```bash
 docker compose up -d
 ```
 
-After copying a new PDF into `data/docs/`, reindex:
+Rebuild after changing application code or dependencies:
 
 ```bash
-curl -X POST http://localhost:8000/reindex \
-  -H "X-Admin-Token: $ADMIN_TOKEN"
+docker compose up -d --build
 ```
 
-Expected response:
-
-```json
-{"chunks": 12}
-```
-
-The number will depend on document length. If you receive `503`, `ADMIN_TOKEN` is not configured in the running app. If you receive `401`, the header token does not match. The production Compose service mounts `data/docs` read-only; place files in the host-side deployment directory and then call `/reindex`.
-
-## 11. Configure GitHub Actions and GHCR
-
-Push the project to a GitHub repository. The workflow in `.github/workflows/ci.yml` runs:
-
-- On pull requests: lint, unit tests, retrieval evaluation, Docker integration tests, Selenium, and Prometheus smoke checks.
-- On pushes to `main`: the same checks, then a multi-architecture image build, GHCR publish, and deployment to the Mac.
-
-In **GitHub → Repository → Settings → Actions → General**, ensure workflow permissions allow the workflow to read repository contents and write packages. The workflow declares `contents: read` and `packages: write`.
-
-Add these repository secrets under **Settings → Secrets and variables → Actions**:
-
-| Secret | Required | Description |
-|---|---:|---|
-| `DEPLOY_HOST` | Yes | Mac hostname or IP reachable by the runner |
-| `DEPLOY_USER` | Yes | macOS SSH deployment account |
-| `DEPLOY_SSH_KEY` | Yes | Private SSH key for the deployment account |
-| `DEPLOY_KNOWN_HOSTS` | Yes | Verified SSH known-hosts entry for the Mac |
-| `ANTHROPIC_API_KEY` | No | Claude API key; omit for local extractive fallback |
-| `ADMIN_TOKEN` | Recommended | Long random token for protected reindexing |
-
-`DEPLOY_DIR` is optional and defaults to `/Users/<DEPLOY_USER>/rag-cicd`. The workflow uses `GITHUB_TOKEN` to publish to GHCR and passes it to the deployment script for the image pull. If you need manual pulls outside the workflow, use a dedicated token with read-only package access.
-
-Optionally configure a GitHub `production` environment with required reviewers. The deployment job already targets that environment.
-
-## 12. Prepare the macOS Docker VM
-
-Perform these steps on the target Mac:
-
-1. Install Docker Desktop for Mac and launch it.
-2. In Docker Desktop settings, enable starting Docker Desktop when the deployment user signs in.
-3. Confirm Docker is running:
-
-   ```bash
-   docker version
-   docker compose version
-   ```
-
-4. Create or choose a dedicated macOS deployment account. Confirm it can run Docker commands while that user's Docker Desktop session is active.
-5. Enable **System Settings → General → Sharing → Remote Login** and permit SSH access for that user.
-6. Add the public key matching `DEPLOY_SSH_KEY` to the deployment user's `~/.ssh/authorized_keys`.
-7. Confirm SSH works from the same network as the CI runner:
-
-   ```bash
-   ssh <DEPLOY_USER>@<DEPLOY_HOST>
-   ```
-
-8. Ensure the GitHub-hosted runner can reach the Mac. A Mac behind NAT or on a private network is not directly reachable from GitHub-hosted runners. Use a VPN/tunnel or a self-hosted GitHub Actions runner on the private network. If using a self-hosted runner, update the deploy job's `runs-on` label in `.github/workflows/ci.yml`.
-9. Restrict inbound access to port 8000 to intended users/networks. Production Prometheus binds to `127.0.0.1:9090` by default and should be reached remotely through an SSH tunnel.
-
-Docker Desktop must be running for remote Docker commands to work. This deployment uses SSH to the Mac and its local Docker Desktop CLI/socket; it does not expose the Docker daemon on an unauthenticated TCP port.
-
-### Verify and store the SSH host key
-
-From a trusted machine, collect the host key:
+To remove Compose-managed volumes as well:
 
 ```bash
-ssh-keyscan -H <DEPLOY_HOST>
+docker compose down -v
 ```
 
-Independently verify its fingerprint against the Mac before storing the resulting known-hosts line in `DEPLOY_KNOWN_HOSTS`. Do not blindly trust an unverified `ssh-keyscan` result. The deploy script uses strict host-key checking.
+This removes stored Compose volumes; use it only when you intend to discard that data.
 
-## 13. Deploy by pushing to main
+## 12. Troubleshooting
 
-Once the secrets and Mac are configured:
-
-```bash
-git add .
-git commit -m "Add PDF document ingestion to RAG"
-git push origin main
-```
-
-Open the repository's **Actions** tab and follow the `RAG CI/CD` workflow.
-
-The deployment job:
-
-1. Uses the Git commit SHA as an immutable image tag.
-2. Builds `linux/amd64` and `linux/arm64` images.
-3. Pushes both the commit tag and `latest` to `ghcr.io/<owner>/<repository>`.
-4. SSHes to the Mac and copies the production Compose/Prometheus configuration and `data/docs/`.
-5. Logs in to GHCR and writes a permission-restricted `.env` file on the Mac.
-6. Pulls the selected image and runs `docker compose up -d`.
-7. Polls `http://127.0.0.1:8000/health` for up to three minutes.
-8. If health does not recover, attempts to restore the previously deployed image tag. The workflow then fails so the release can be investigated.
-
-The deployment script is `scripts/deploy_docker_vm.sh`. It expects the environment variables documented in section 11 and an SSH key available to the SSH client. The GitHub Actions workflow configures that key before invoking the script.
-
-## 14. Production URLs and operations
-
-- RAG UI/API: `http://<MAC_HOST>:8000`
-- Health: `http://<MAC_HOST>:8000/health`
-- Metrics: `http://<MAC_HOST>:8000/metrics`
-- Prometheus: `http://127.0.0.1:9090` on the Mac itself
-
-To access Prometheus from your workstation, create an SSH tunnel:
-
-```bash
-ssh -L 9090:127.0.0.1:9090 <DEPLOY_USER>@<DEPLOY_HOST>
-```
-
-Then open `http://127.0.0.1:9090`.
-
-On the Mac:
-
-```bash
-cd ~/rag-cicd
-
-# Service status
-docker compose -f docker-compose.yml ps
-
-# Application logs
-docker compose -f docker-compose.yml logs -f rag-app
-
-# Prometheus logs
-docker compose -f docker-compose.yml logs -f prometheus
-
-# Restart services
-docker compose -f docker-compose.yml up -d
-
-# Stop services (retains Prometheus named-volume data)
-docker compose -f docker-compose.yml down
-```
-
-The production deployment directory contains `data/docs/`. Add or replace source documents there, then call `/reindex` with the configured admin token. Keep a separate backup of original documents; they are the source of truth and should not be treated as replaceable container data.
-
-## 15. Metrics and monitoring
-
-Prometheus scrapes the app's `/metrics` endpoint every 10 seconds. Metrics include:
-
-- `rag_requests_total{status}` — query request counts by status.
-- `rag_no_answer_total` — questions declined due to low retrieval confidence.
-- `rag_latency_seconds` — query latency histogram.
-- `rag_top_score` — top retrieval similarity histogram.
-- `rag_index_chunks` — number of indexed chunks.
-- `rag_build_info{version}` — application build version.
-
-Prometheus data is stored in a named Docker volume in production. Alert rules are in `prometheus/alerts.yml`.
-
-## 16. Optional Jenkins pipeline
-
-`Jenkinsfile` is an optional alternative pipeline. GitHub Actions in `.github/workflows/ci.yml` is the canonical and maintained deployment path in this project. Before using Jenkins, replace the placeholder GHCR image name and configure the Jenkins credentials referenced in the file (`ghcr-creds`, `docker-vm-host`, `docker-vm-user`, `docker-vm-known-hosts`, and `docker-vm-ssh`). Ensure the Jenkins agent has Python, Docker, SSH, and the required plugins/tools. The Jenkins pipeline should be validated in your environment before production use.
-
-## 17. Troubleshooting
-
-| Symptom | Likely cause and action |
+| Problem | What to check |
 |---|---|
-| PDF is not returned as a source | Confirm it is directly under `data/docs/`, has a `.pdf` extension, contains selectable text, and was present before startup or followed by `/reindex`. |
-| PDF is scanned/image-only | Run OCR separately to create a searchable PDF or text file, then reindex. This project does not include OCR. |
-| PDF is password-protected | Remove the password through an approved process or provide an accessible copy. The loader skips PDFs it cannot decrypt. |
-| No useful answer | Ask a question using terms present in the document; inspect extracted text; add evaluation questions; consider adjusting chunk size/overlap or confidence threshold only after testing. |
-| `/reindex` returns 503 | Set `ADMIN_TOKEN` in the running app's environment and restart the service. |
-| `/reindex` returns 401 | Send the exact configured token in `X-Admin-Token`. |
-| Docker app is unhealthy | Run `docker compose logs rag-app`; verify the image starts, documents are readable, and port 8000 is available. |
-| Prometheus has no target | Check `http://localhost:9090/targets`, Compose networking, and the `rag-app:8000` scrape target. |
-| GitHub deploy cannot SSH | Check runner-to-Mac network reachability, Remote Login, authorized key, `DEPLOY_HOST`, `DEPLOY_USER`, and verified known-hosts secret. |
-| GHCR pull denied | Check package visibility, `GITHUB_TOKEN` package permissions, and registry login. |
-| macOS deployment cannot run Docker | Ensure Docker Desktop is launched under the deployment user and the CLI is available in the PATH used by the script. |
+| Docker command cannot connect | Start Docker Desktop and retry |
+| Port 8000, 9090 or 4444 is busy | Stop the conflicting service or change the Compose port mapping |
+| No PDF content is retrieved | Confirm it is a text-based PDF and directly inside `data/docs/` |
+| New files are not searchable | Restart the app or call `/reindex` with `ADMIN_TOKEN` |
+| Selenium cannot connect | Check `docker compose ps` and the Selenium logs; confirm port 4444 is available |
+| Prometheus target is down | Check app health and `prometheus/prometheus.yml` |
+| GitHub deployment fails at SSH | Check secrets, verified host key, Remote Login, VPN/network reachability and Mac availability |
+| GHCR push fails | Check Actions package-write permissions |
+| Deployment health check fails | Review the Actions log and Mac logs with `docker compose logs -f` |
 
-## 18. Security, limitations, and production notes
+## Recommended day-to-day workflow
 
-- Never commit `.env`, API keys, admin tokens, or private SSH keys.
-- Treat indexed documents and retrieved snippets as potentially sensitive. Restrict network access and use authentication/authorization appropriate to your deployment. The demo query endpoint itself is not user-authenticated.
-- Keep SSH restricted to trusted networks or a VPN; do not expose Docker's unauthenticated TCP API.
-- Prometheus is localhost-bound by default in production.
-- The reindex endpoint uses a shared admin token; store it securely and rotate it when needed.
-- The application currently uses TF-IDF and an in-memory index. It rebuilds the index on startup and does not persist vectors between restarts.
-- OCR, recursive folder traversal, DOCX ingestion, hybrid search, reranking, user-level access control, and a persistent vector database are not included.
-- A single macOS Docker VM is a single-host deployment, not a highly available cluster.
-- The repository workflow and scripts are configured, but a successful production rollout depends on the actual Mac being reachable, Docker Desktop being active, and the GitHub secrets, SSH trust, network, and GHCR permissions being correct.
+For normal development:
 
-## 19. Quick-start checklist
+```bash
+# 1. Start local services
+docker compose up -d --build
 
-- [ ] Install Python 3.12 and (optionally) Docker Desktop.
-- [ ] Create and activate `.venv`; install `requirements-dev.txt`.
-- [ ] Add selectable-text PDFs, Markdown, or TXT files to `data/docs/`.
-- [ ] Run lint, unit tests, and `tests/eval/run_eval.py`.
-- [ ] Start locally with Uvicorn or `docker compose up -d --build`.
-- [ ] Ask a question and verify that the expected PDF filename appears in Sources.
-- [ ] Configure `ADMIN_TOKEN` and test `/reindex` after adding another document.
-- [ ] Configure the macOS Docker VM, SSH key, and verified host key.
-- [ ] Add GitHub Actions secrets and confirm GHCR permissions.
-- [ ] Push to `main`; monitor the workflow and verify `/health` on the Mac.
+# 2. Run checks
+source .venv/bin/activate
+flake8 app tests --max-line-length 110
+pytest tests/unit -v
+python tests/eval/run_eval.py
+
+# 3. Run browser and monitoring checks
+BASE_URL=http://localhost:8000 SELENIUM_URL=http://localhost:4444 pytest tests/selenium -v
+./scripts/smoke_prometheus.sh
+
+# 4. Commit and push
+git add .
+git commit -m "Describe your change"
+git push origin main
+
+# 5. Monitor GitHub Actions
+# GitHub repository → Actions
+```
+
+Once the workflow and Mac SSH connectivity are configured, a successful push to `main` automatically triggers build, publish and deployment. Always confirm the Actions run succeeds and the deployed health endpoint responds before treating a release as complete.

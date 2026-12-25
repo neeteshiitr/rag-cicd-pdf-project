@@ -9,3 +9,10 @@ eval_report.json
 .env
 .env.*
 !.env.example
+
+# macOS files
+.DS_Store
+**/.DS_Store
+
+# GitHub Actions self-hosted runner
+/actions-runner/
