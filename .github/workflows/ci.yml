@@ -66,7 +66,7 @@ jobs:
         env:
           # The Python test process runs on the GitHub runner host.
           # Selenium Chrome runs in Docker and reaches the app through its published host port.
-          BASE_URL: http://localhost:8000
+          BASE_URL: http://host.docker.internal:8000
           SELENIUM_URL: http://localhost:4444
         run: pytest tests/selenium -v --junitxml=e2e.xml
       - name: Run Prometheus smoke test
