@@ -4,7 +4,7 @@ name: RAG CI/CD
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [Main]
   workflow_dispatch:
 
 permissions:
@@ -103,7 +103,7 @@ jobs:
   publish:
     name: Build and publish multi-architecture image
     needs: [verify, integration]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/Main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -146,7 +146,7 @@ jobs:
   deploy:
     name: Deploy on the private-network Mac runner
     needs: publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/Main'
     runs-on: [self-hosted, macOS, ARM64, rag-deploy]
     environment: production
     permissions:
