@@ -1,3 +1,4 @@
+
 name: RAG CI/CD
 
 on:
@@ -15,18 +16,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
+
       - name: Install development dependencies
         run: python -m pip install -r requirements-dev.txt
+
       - name: Flake8
         run: flake8 app tests --max-line-length 110
+
       - name: Unit tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: pytest tests/unit -v --junitxml=unit.xml --cov=app
+
       - name: RAG evaluation
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: python tests/eval/run_eval.py
+
       - name: Upload verification reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,14 +54,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
+
       - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
+
       - name: Start application, Prometheus, and Selenium
         run: docker compose up -d --build
+
       - name: Wait for application health
         run: |
           for attempt in $(seq 1 40); do
@@ -62,15 +77,17 @@ jobs:
           docker compose ps
           docker compose logs
           exit 1
+
       - name: Run Selenium browser tests
         env:
-          # The Python test process runs on the GitHub runner host.
-          # Selenium Chrome runs in Docker and reaches the app through its published host port.
           BASE_URL: http://host.docker.internal:8000
           SELENIUM_URL: http://localhost:4444
+          PYTHONPATH: ${{ github.workspace }}
         run: pytest tests/selenium -v --junitxml=e2e.xml
+
       - name: Run Prometheus smoke test
         run: ./scripts/smoke_prometheus.sh
+
       - name: Upload E2E report
         if: always()
         uses: actions/upload-artifact@v4
@@ -78,6 +95,7 @@ jobs:
           name: selenium-report
           path: e2e.xml
           if-no-files-found: ignore
+
       - name: Stop integration stack
         if: always()
         run: docker compose down -v
@@ -95,20 +113,24 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Set image metadata
         id: meta
         shell: bash
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
@@ -132,6 +154,7 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
+
       - name: Deploy locally with Docker Compose
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
