@@ -1,7 +1,7 @@
 # Deploys the RAG app container and a Prometheus instance that scrapes it.
 class rag_app (
   String  $image,
-  String  $tag,
+  String  $image_tag,
   Integer $port            = 8000,
   Integer $prometheus_port = 9090,
 ) {
@@ -19,15 +19,15 @@ class rag_app (
   }
 
   docker::image { $image:
-    image_tag => $tag,
+    image_tag => $image_tag,
     require   => Class['docker'],
   }
 
   docker::run { 'rag-app':
-    image           => "${image}:${tag}",
+    image           => "${image}:${image_tag}",
     ports           => ["${port}:8000"],
     restart_service => true,
-    subscribe       => Docker::Image[$image],   # tag change => container recreated
+    subscribe       => Docker::Image[$image],
   }
 
   docker::run { 'prometheus':
