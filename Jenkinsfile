@@ -10,13 +10,18 @@ pipeline {
 
     environment {
         GHCR_IMAGE = 'ghcr.io/neeteshiitr/rag-cicd-pdf-project'
-        TAG = "${env.GIT_COMMIT.take(12)}"
     }
 
     stages {
         stage('Checkout') {
             steps {
                 checkout scm
+                script {
+                    env.TAG = sh(
+                        script: 'git rev-parse --short=12 HEAD',
+                        returnStdout: true
+                    ).trim()
+                }
             }
         }
 
@@ -24,22 +29,29 @@ pipeline {
             steps {
                 sh '''
                     python3 -m venv .venv
-                    . .venv/bin/activate
-                    pip install --upgrade pip
-                    pip install -r requirements-dev.txt
+                    .venv/bin/python -m pip install --upgrade pip
+                    .venv/bin/pip install -r requirements-dev.txt
                 '''
             }
         }
 
         stage('Flake8') {
             steps {
-                sh '. .venv/bin/activate && flake8 app tests --max-line-length 110'
+                sh '''
+                    .venv/bin/python -m flake8 app tests \
+                        --max-line-length 110
+                '''
             }
         }
 
         stage('Pytest') {
             steps {
-                sh '. .venv/bin/activate && pytest tests/unit --junitxml=unit.xml --cov=app'
+                sh '''
+                    export PYTHONPATH="$WORKSPACE"
+                    .venv/bin/python -m pytest tests/unit \
+                        --junitxml=unit.xml \
+                        --cov=app
+                '''
             }
             post {
                 always {
@@ -50,12 +62,27 @@ pipeline {
 
         stage('RAG Evaluation') {
             steps {
-                sh '. .venv/bin/activate && python tests/eval/run_eval.py'
+                sh '''
+                    export PYTHONPATH="$WORKSPACE"
+                    .venv/bin/python tests/eval/run_eval.py
+                '''
             }
             post {
                 always {
-                    archiveArtifacts artifacts: 'eval_report.json', allowEmptyArchive: true
+                    archiveArtifacts(
+                        artifacts: 'eval_report.json',
+                        allowEmptyArchive: true
+                    )
                 }
+            }
+        }
+
+        stage('Docker Compose Check') {
+            steps {
+                sh '''
+                    docker --version
+                    docker compose version
+                '''
             }
         }
 
@@ -74,8 +101,8 @@ pipeline {
         stage('Selenium Tests') {
             steps {
                 sh '''
-                    . .venv/bin/activate
-                    pytest tests/selenium -v
+                    export PYTHONPATH="$WORKSPACE"
+                    .venv/bin/python -m pytest tests/selenium -v
                 '''
             }
         }
@@ -86,7 +113,7 @@ pipeline {
                     if command -v puppet >/dev/null 2>&1; then
                         puppet apply puppet/manifests/site.pp
                     else
-                        echo "Puppet not installed; install Puppet before enabling this stage."
+                        echo "ERROR: Puppet is not installed in Jenkins."
                         exit 1
                     fi
                 '''
@@ -98,10 +125,13 @@ pipeline {
                 sh '''
                     for i in $(seq 1 30); do
                         if curl -fsS http://localhost:8000/health; then
+                            echo "Application is healthy."
                             exit 0
                         fi
                         sleep 2
                     done
+
+                    echo "ERROR: Application health check failed."
                     exit 1
                 '''
             }
@@ -120,11 +150,22 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set -e
+
+                        IMAGE_ID=$(docker compose images -q app | head -1)
+
+                        if [ -z "$IMAGE_ID" ]; then
+                            echo "ERROR: Docker app image not found."
+                            exit 1
+                        fi
+
                         echo "$GHCR_TOKEN" | docker login ghcr.io \
-                          -u "$GHCR_USER" --password-stdin
-                        docker tag $(docker compose images -q app | head -1) \
-                          "$GHCR_IMAGE:$TAG"
+                            -u "$GHCR_USER" --password-stdin
+
+                        docker tag "$IMAGE_ID" "$GHCR_IMAGE:$TAG"
                         docker push "$GHCR_IMAGE:$TAG"
+
+                        docker logout ghcr.io
                     '''
                 }
             }
