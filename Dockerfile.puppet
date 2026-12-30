@@ -1,0 +1,6 @@
+FROM ruby:3.3-slim
+RUN gem install puppet --no-document
+WORKDIR /src
+COPY puppet/ ./puppet/
+RUN puppet parser validate puppet/manifests/site.pp puppet/modules/rag_app/manifests/init.pp \
+    && puppet epp validate puppet/modules/rag_app/templates/prometheus.yml.epp

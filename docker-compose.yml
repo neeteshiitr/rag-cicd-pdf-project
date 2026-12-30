@@ -10,26 +10,40 @@ services:
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-    ports: ["8000:8000"]
+    ports:
+      - "8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 3s
       retries: 5
       start_period: 10s
+
   prometheus:
-    image: prom/prometheus:v2.54.1
+    image: rag-prometheus:${TAG:-local}
+    build:
+      context: .
+      dockerfile: prometheus/Dockerfile
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
-    ports: ["9090:9090"]
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
     depends_on:
       rag-app:
         condition: service_healthy
+
   selenium:
     image: selenium/standalone-chrome:127.0
+    platform: linux/amd64
     shm_size: 2g
     ports:
       - "4444:4444"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+volumes:
+  prometheus_data:
