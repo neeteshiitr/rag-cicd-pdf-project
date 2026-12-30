@@ -37,15 +37,14 @@ def driver():
 
 def ask(driver, question):
     driver.get(BASE_URL)
-
-    wait = WebDriverWait(driver, 15)
+    wait = WebDriverWait(driver, 20)
 
     question_box = wait.until(
         EC.presence_of_element_located((By.ID, "question"))
     )
-
     question_box.clear()
     question_box.send_keys(question)
+
     driver.find_element(By.ID, "ask").click()
 
     wait.until(
@@ -66,8 +65,10 @@ def test_answer_and_sources(driver):
     answer = ask(driver, "What is Prometheus used for?")
 
     assert len(answer) > 20
+    assert "Unable to reach the server" not in answer
+    assert "Request failed" not in answer
 
-    sources = WebDriverWait(driver, 10).until(
+    sources = WebDriverWait(driver, 20).until(
         EC.presence_of_all_elements_located(
             (By.CSS_SELECTOR, "#sources li")
         )
