@@ -121,7 +121,7 @@ pipeline {
                     echo "Waiting for Selenium..."
                     selenium_ready=0
                     for i in $(seq 1 30); do
-                        if curl -fsS http://host.docker.internal:4444/status >/dev/null; then
+                        if curl -fsS http://host.docker.internal:4445/status >/dev/null; then
                             selenium_ready=1
                             break
                         fi
@@ -141,7 +141,7 @@ pipeline {
                     set -eu
                     export PYTHONPATH="$WORKSPACE"
                     export BASE_URL="http://host.docker.internal:8000"
-                    export SELENIUM_URL="http://host.docker.internal:4444/wd/hub"
+                    export SELENIUM_URL="http://host.docker.internal:4445/wd/hub"
                     .venv/bin/python -m pytest tests/selenium -v --junitxml=selenium.xml
                 '''
             }

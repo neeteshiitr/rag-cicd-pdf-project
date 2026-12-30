@@ -37,7 +37,7 @@ services:
     image: selenium/standalone-chrome:latest
     shm_size: 2g
     ports:
-      - "4444:4444"
+      - "4445:4444"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
