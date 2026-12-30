@@ -82,6 +82,7 @@ pipeline {
                 sh '''
                     docker --version
                     docker compose version
+                    docker compose config --quiet
                 '''
             }
         }
@@ -101,8 +102,29 @@ pipeline {
         stage('Selenium Tests') {
             steps {
                 sh '''
+                    set -eu
                     export PYTHONPATH="$WORKSPACE"
-                    export SELENIUM_URL="http://localhost:4444/wd/hub"
+                    export SELENIUM_URL="http://host.docker.internal:4444/wd/hub"
+
+                    echo "Waiting for Selenium WebDriver..."
+                    ready=0
+
+                    for i in $(seq 1 30); do
+                        if curl -fsS \
+                            http://host.docker.internal:4444/status \
+                            >/dev/null; then
+                            ready=1
+                            break
+                        fi
+                        sleep 2
+                    done
+
+                    if [ "$ready" -ne 1 ]; then
+                        echo "ERROR: Selenium WebDriver did not become ready."
+                        exit 1
+                    fi
+
+                    echo "Selenium WebDriver is ready."
                     .venv/bin/python -m pytest tests/selenium -v
                 '''
             }
@@ -124,15 +146,26 @@ pipeline {
         stage('Application Health') {
             steps {
                 sh '''
+                    set -eu
+                    ready=0
+
+                    echo "Waiting for application health..."
+
                     for i in $(seq 1 30); do
-                        if curl -fsS http://localhost:8000/health; then
-                            echo "Application is healthy."
-                            exit 0
+                        if curl -fsS http://localhost:8000/health \
+                            >/dev/null; then
+                            ready=1
+                            break
                         fi
                         sleep 2
                     done
-                    echo "ERROR: Application health check failed."
-                    exit 1
+
+                    if [ "$ready" -ne 1 ]; then
+                        echo "ERROR: Application health check failed."
+                        exit 1
+                    fi
+
+                    echo "Application is healthy."
                 '''
             }
         }
@@ -150,16 +183,21 @@ pipeline {
                     )
                 ]) {
                     sh '''
-                        set -e
-                        IMAGE_ID=$(docker compose images -q app | head -1)
+                        set -eu
+
+                        IMAGE_ID=$(docker compose images -q rag-app | head -1)
+
                         if [ -z "$IMAGE_ID" ]; then
-                            echo "ERROR: Docker app image not found."
+                            echo "ERROR: Docker image for rag-app was not found."
                             exit 1
                         fi
+
                         echo "$GHCR_TOKEN" | docker login ghcr.io \
                             -u "$GHCR_USER" --password-stdin
+
                         docker tag "$IMAGE_ID" "$GHCR_IMAGE:$TAG"
                         docker push "$GHCR_IMAGE:$TAG"
+
                         docker logout ghcr.io
                     '''
                 }
@@ -169,7 +207,7 @@ pipeline {
 
     post {
         always {
-            sh 'docker compose down || true'
+            sh 'docker compose down --remove-orphans || true'
             sh 'docker logout ghcr.io || true'
             echo 'Jenkins CI/CD pipeline finished.'
         }
