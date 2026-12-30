@@ -1,4 +1,3 @@
-
 import os
 
 import pytest
@@ -14,7 +13,7 @@ SELENIUM_URL = os.getenv("SELENIUM_URL")
 
 @pytest.fixture(scope="module")
 def driver():
-    opts = Options()
+    options = Options()
 
     for argument in (
         "--headless=new",
@@ -22,15 +21,15 @@ def driver():
         "--disable-dev-shm-usage",
         "--window-size=1280,900",
     ):
-        opts.add_argument(argument)
+        options.add_argument(argument)
 
     if SELENIUM_URL:
         browser = webdriver.Remote(
             command_executor=SELENIUM_URL,
-            options=opts,
+            options=options,
         )
     else:
-        browser = webdriver.Chrome(options=opts)
+        browser = webdriver.Chrome(options=options)
 
     yield browser
     browser.quit()
@@ -39,15 +38,17 @@ def driver():
 def ask(driver, question):
     driver.get(BASE_URL)
 
-    box = WebDriverWait(driver, 10).until(
+    wait = WebDriverWait(driver, 15)
+
+    question_box = wait.until(
         EC.presence_of_element_located((By.ID, "question"))
     )
 
-    box.clear()
-    box.send_keys(question)
+    question_box.clear()
+    question_box.send_keys(question)
     driver.find_element(By.ID, "ask").click()
 
-    WebDriverWait(driver, 15).until(
+    wait.until(
         lambda browser: browser.find_element(
             By.ID, "answer"
         ).text not in ("", "Thinking...")
@@ -66,8 +67,10 @@ def test_answer_and_sources(driver):
 
     assert len(answer) > 20
 
-    sources = driver.find_elements(
-        By.CSS_SELECTOR, "#sources li"
+    sources = WebDriverWait(driver, 10).until(
+        EC.presence_of_all_elements_located(
+            (By.CSS_SELECTOR, "#sources li")
+        )
     )
 
     assert len(sources) > 0, "Expected at least one source to be displayed."
@@ -75,4 +78,5 @@ def test_answer_and_sources(driver):
 
 def test_unknown_question(driver):
     answer = ask(driver, "zxqv blorf quux")
+
     assert "don't know" in answer.lower()
