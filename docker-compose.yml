@@ -5,8 +5,6 @@ services:
       context: .
       args:
         APP_VERSION: ${TAG:-dev}
-    volumes:
-      - ./data/docs:/srv/data/docs:ro
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
@@ -16,19 +14,18 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 3s
-      retries: 5
-      start_period: 10s
+      retries: 8
+      start_period: 20s
 
   prometheus:
-    image: rag-prometheus:${TAG:-local}
-    build:
-      context: .
-      dockerfile: prometheus/Dockerfile
+    image: prom/prometheus:v2.54.1
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
     volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "9091:9090"
@@ -43,6 +40,18 @@ services:
       - "4444:4444"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  puppet-check:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: Dockerfile.puppet
+    command:
+      - puppet
+      - parser
+      - validate
+      - puppet/manifests/site.pp
+      - puppet/modules/rag_app/manifests/init.pp
 
 volumes:
   prometheus_data:

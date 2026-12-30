@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -37,20 +36,16 @@ pipeline {
 
         stage('Flake8') {
             steps {
-                sh '''
-                    .venv/bin/python -m flake8 app tests \
-                        --max-line-length 110
-                '''
+                sh '.venv/bin/python -m flake8 app tests --max-line-length 110'
             }
         }
 
-        stage('Pytest') {
+        stage('Unit Tests') {
             steps {
                 sh '''
                     export PYTHONPATH="$WORKSPACE"
-                    .venv/bin/python -m pytest tests/unit \
-                        --junitxml=unit.xml \
-                        --cov=app
+                    .venv/bin/python -m pytest tests/unit -v \\
+                        --junitxml=unit.xml --cov=app
                 '''
             }
             post {
@@ -69,15 +64,12 @@ pipeline {
             }
             post {
                 always {
-                    archiveArtifacts(
-                        artifacts: 'eval_report.json',
-                        allowEmptyArchive: true
-                    )
+                    archiveArtifacts artifacts: 'eval_report.json', allowEmptyArchive: true
                 }
             }
         }
 
-        stage('Docker Compose Check') {
+        stage('Docker and Compose Check') {
             steps {
                 sh '''
                     docker --version
@@ -87,86 +79,84 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
+        stage('Build Images') {
             steps {
-                sh 'docker compose build'
+                sh '''
+                    docker compose build rag-app
+                    docker compose --profile tools build puppet-check
+                '''
             }
         }
 
-        stage('Start Application') {
+        stage('Puppet Validation') {
             steps {
-                sh 'docker compose up -d'
+                sh 'docker compose --profile tools run --rm puppet-check'
             }
         }
 
-        stage('Selenium Tests') {
+        stage('Start Integration Stack') {
+            steps {
+                sh 'docker compose up -d rag-app prometheus selenium'
+            }
+        }
+
+        stage('Wait for Services') {
+            steps {
+                sh '''
+                    set -eu
+                    echo "Waiting for RAG application..."
+                    app_ready=0
+                    for i in $(seq 1 40); do
+                        if curl -fsS http://host.docker.internal:8000/health; then
+                            app_ready=1
+                            break
+                        fi
+                        sleep 3
+                    done
+                    if [ "$app_ready" -ne 1 ]; then
+                        docker compose logs rag-app
+                        exit 1
+                    fi
+
+                    echo "Waiting for Selenium..."
+                    selenium_ready=0
+                    for i in $(seq 1 30); do
+                        if curl -fsS http://host.docker.internal:4444/status >/dev/null; then
+                            selenium_ready=1
+                            break
+                        fi
+                        sleep 2
+                    done
+                    if [ "$selenium_ready" -ne 1 ]; then
+                        docker compose logs selenium
+                        exit 1
+                    fi
+                '''
+            }
+        }
+
+        stage('Selenium UI Tests') {
             steps {
                 sh '''
                     set -eu
                     export PYTHONPATH="$WORKSPACE"
                     export BASE_URL="http://host.docker.internal:8000"
                     export SELENIUM_URL="http://host.docker.internal:4444/wd/hub"
-
-                    echo "Waiting for Selenium WebDriver..."
-                    ready=0
-
-                    for i in $(seq 1 30); do
-                        if curl -fsS \
-                            http://host.docker.internal:4444/status \
-                            >/dev/null; then
-                            ready=1
-                            break
-                        fi
-                        sleep 2
-                    done
-
-                    if [ "$ready" -ne 1 ]; then
-                        echo "ERROR: Selenium WebDriver did not become ready."
-                        exit 1
-                    fi
-
-                    echo "Selenium WebDriver is ready."
-                    .venv/bin/python -m pytest tests/selenium -v
+                    .venv/bin/python -m pytest tests/selenium -v --junitxml=selenium.xml
                 '''
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'selenium.xml'
+                }
             }
         }
 
-        stage('Puppet Configuration') {
+        stage('Prometheus Smoke Test') {
             steps {
                 sh '''
-                    if command -v puppet >/dev/null 2>&1; then
-                        puppet apply puppet/manifests/site.pp
-                    else
-                        echo "ERROR: Puppet is not installed in Jenkins."
-                        exit 1
-                    fi
-                '''
-            }
-        }
-
-        stage('Application Health') {
-            steps {
-                sh '''
-                    set -eu
-                    ready=0
-
-                    echo "Waiting for application health..."
-
-                    for i in $(seq 1 30); do
-                        if curl -fsS http://localhost:8000/health \
-                            >/dev/null; then
-                            ready=1
-                            break
-                        fi
-                        sleep 2
-                    done
-
-                    if [ "$ready" -ne 1 ]; then
-                        echo "ERROR: Application health check failed."
-                        exit 1
-                    fi
-
-                    echo "Application is healthy."
+                    export PROM_URL="http://host.docker.internal:9091"
+                    ./scripts/smoke_prometheus.sh
                 '''
             }
         }
@@ -185,20 +175,13 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
                         IMAGE_ID=$(docker compose images -q rag-app | head -1)
+                        test -n "$IMAGE_ID"
 
-                        if [ -z "$IMAGE_ID" ]; then
-                            echo "ERROR: Docker image for rag-app was not found."
-                            exit 1
-                        fi
-
-                        echo "$GHCR_TOKEN" | docker login ghcr.io \
+                        echo "$GHCR_TOKEN" | docker login ghcr.io \\
                             -u "$GHCR_USER" --password-stdin
-
                         docker tag "$IMAGE_ID" "$GHCR_IMAGE:$TAG"
                         docker push "$GHCR_IMAGE:$TAG"
-
                         docker logout ghcr.io
                     '''
                 }
@@ -210,7 +193,7 @@ pipeline {
         always {
             sh 'docker compose down --remove-orphans || true'
             sh 'docker logout ghcr.io || true'
-            echo 'Jenkins CI/CD pipeline finished.'
+            echo 'Jenkins CI pipeline finished.'
         }
     }
 }

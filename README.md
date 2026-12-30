@@ -101,7 +101,7 @@ curl http://localhost:8000/health
 Open these local services:
 
 - RAG web application: http://localhost:8000
-- Prometheus: http://localhost:9090
+- Prometheus: http://localhost:9091
 - Selenium browser service: http://localhost:4444
 
 The Compose file starts three services: `rag-app`, `prometheus` and `selenium`.
@@ -202,7 +202,7 @@ These tests check the page title, a question with expected source content, and a
 
 ### 7.3 Prometheus monitoring
 
-Open http://localhost:9090 and try these PromQL queries:
+Open http://localhost:9091 and try these PromQL queries:
 
 ```promql
 up
@@ -351,9 +351,7 @@ For each approved change, push or merge to `main`. The workflow automatically te
 
 ### Jenkins
 
-`Jenkinsfile` provides an alternative pipeline for teams that use Jenkins. It requires Jenkins with Docker, Python, Git and the required SSH/GHCR credentials configured. Update the placeholder image name in the Jenkinsfile and configure the credential IDs it references.
-
-Use either Jenkins or GitHub Actions as your primary pipeline unless you intentionally want both. GitHub Actions is the pipeline configured by default in this repository.
+This repository includes `Dockerfile.jenkins`, `docker-compose.jenkins.yml`, and a Jenkinsfile. Follow `JENKINS-SETUP.md` to build Jenkins with Python, Docker CLI and Compose, connect the Docker socket, configure the Pipeline job, and add the optional GHCR credential. The Jenkins pipeline runs lint, unit tests, RAG evaluation, Docker build, Puppet syntax validation, Selenium UI tests and Prometheus smoke checks. GHCR publishing is enabled only for the `Main` branch.
 
 ### Puppet
 
@@ -392,7 +390,7 @@ This removes stored Compose volumes; use it only when you intend to discard that
 | Problem | What to check |
 |---|---|
 | Docker command cannot connect | Start Docker Desktop and retry |
-| Port 8000, 9090 or 4444 is busy | Stop the conflicting service or change the Compose port mapping |
+| Port 8000, 9091 or 4444 is busy | Stop the conflicting service or change the Compose port mapping |
 | No PDF content is retrieved | Confirm it is a text-based PDF and directly inside `data/docs/` |
 | New files are not searchable | Restart the app or call `/reindex` with `ADMIN_TOKEN` |
 | Selenium cannot connect | Check `docker compose ps` and the Selenium logs; confirm port 4444 is available |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-PROM=${PROM_URL:-http://localhost:9090}
+PROM=${PROM_URL:-http://localhost:9091}
 query() { curl --fail --silent --show-error --get "$PROM/api/v1/query" --data-urlencode "query=$1"; }
 for i in $(seq 1 18); do
   up=$(query 'up{job="rag-app"}' | python3 -c "import sys,json;r=json.load(sys.stdin)['data']['result'];print(r[0]['value'][1] if r else 0)")
