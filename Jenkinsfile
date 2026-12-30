@@ -1,4 +1,4 @@
-
+```groovy
 pipeline {
     agent any
 
@@ -104,6 +104,7 @@ pipeline {
                 sh '''
                     set -eu
                     export PYTHONPATH="$WORKSPACE"
+                    export BASE_URL="http://host.docker.internal:8000"
                     export SELENIUM_URL="http://host.docker.internal:4444/wd/hub"
 
                     echo "Waiting for Selenium WebDriver..."
@@ -213,3 +214,4 @@ pipeline {
         }
     }
 }
+```
