@@ -102,6 +102,7 @@ pipeline {
             steps {
                 sh '''
                     export PYTHONPATH="$WORKSPACE"
+                    export SELENIUM_URL="http://localhost:4444/wd/hub"
                     .venv/bin/python -m pytest tests/selenium -v
                 '''
             }
@@ -130,7 +131,6 @@ pipeline {
                         fi
                         sleep 2
                     done
-
                     echo "ERROR: Application health check failed."
                     exit 1
                 '''
@@ -151,20 +151,15 @@ pipeline {
                 ]) {
                     sh '''
                         set -e
-
                         IMAGE_ID=$(docker compose images -q app | head -1)
-
                         if [ -z "$IMAGE_ID" ]; then
                             echo "ERROR: Docker app image not found."
                             exit 1
                         fi
-
                         echo "$GHCR_TOKEN" | docker login ghcr.io \
                             -u "$GHCR_USER" --password-stdin
-
                         docker tag "$IMAGE_ID" "$GHCR_IMAGE:$TAG"
                         docker push "$GHCR_IMAGE:$TAG"
-
                         docker logout ghcr.io
                     '''
                 }
